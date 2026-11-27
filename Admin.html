@@ -1,0 +1,44 @@
+<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f6;color:#16382f;font:16px/1.6 Arial,sans-serif}
+main{max-width:1200px;margin:auto;padding:20px}h1{font-size:1.6rem;margin:0}header,.tools{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header{justify-content:space-between}button,input,select{font:inherit;padding:7px 12px;border-radius:6px;border:1px solid #99ada5}button{background:#165d4e;color:white;cursor:pointer}
+#cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:8px;margin:1em 0}
+article,.wrap{background:white;border:1px solid #d3dfda;border-radius:8px}article{padding:12px}strong{display:block;font-size:1.7rem}
+.wrap{overflow:auto;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:.94rem}td,th{text-align:right;vertical-align:top;padding:8px 10px;border-bottom:1px solid #dae4df}
+th{background:#e3eee9;white-space:nowrap}#msg{color:#743512}#time{color:#45665b}
+</style></head><body><main><header><h1>لوحة مسؤول مشاريع التخرج</h1><button id="refresh">تحديث البيانات</button></header>
+<div id="time"></div><p role="status" id="msg"></p><section id="cards" aria-label="مؤشرات التسجيل"></section>
+<p>تُحسب المشاريع بأرقامها الفريدة. يعرض بند «صفوف للمراجعة» السجلات المتعارضة أو الناقصة، وتُستبعد هذه الصفوف من أعداد التسجيل المؤكد والمشاريع المتاحة.</p>
+<div class="tools"><label>بحث <input type="search" id="query" placeholder="مشروع أو مشرف أو طالب"></label>
+<label>حالة المشروع <select id="filter"><option value="">الكل</option><option value="registered">مسجل</option><option value="available">متاح</option><option value="pending">بانتظار الكود</option><option value="issues">للمراجعة</option></select></label></div>
+<div class="wrap"><table><thead><tr><th>صف الجدول</th><th>رقم المشروع</th><th>العنوان</th><th>المشرف</th><th>الحالة</th><th>الطلاب</th><th>تاريخ التسجيل</th><th>سبب المراجعة</th></tr></thead><tbody id="rows"></tbody></table></div></main>
+<script>
+const el=id=>document.getElementById(id);
+const labels={registered:'مسجل',available:'متاح',pending:'بانتظار الكود',issues:'للمراجعة'};
+const cards={projects:'أرقام المشاريع الفريدة',registered:'مشاريع مسجلة مؤكدة',students:'طلاب في تسجيلات مؤكدة',available:'متاحة للتقديم',pending:'بانتظار الكود',issues:'صفوف للمراجعة'};
+let records=[];
+function draw(){
+  const q=el('query').value.trim().toLowerCase(), state=el('filter').value;
+  const filtered=records.filter(r=>(!state||r.state===state)&&[r.id,r.title,r.supervisor,...r.names].some(v=>v.toLowerCase().includes(q)));
+  const body=el('rows'); body.replaceChildren();
+  for(const r of filtered){
+    const tr=body.insertRow();
+    for(const v of [r.row,r.id,r.title,r.supervisor,labels[r.state],r.names.join('، '),r.date,r.notes]) tr.insertCell().textContent=v||'—';
+  }
+  if(!filtered.length){const c=body.insertRow().insertCell();c.colSpan=8;c.textContent=records.length?'لا توجد نتائج مطابقة.':'لا توجد سجلات مشاريع.';}
+}
+function refresh(){
+  el('refresh').disabled=true; el('msg').textContent='جارٍ قراءة سجلات المشاريع…';
+  google.script.run.withFailureHandler(()=>{
+    el('msg').textContent='تعذر تحديث البيانات. تحقق من حساب المسؤول ثم أعد المحاولة.';el('refresh').disabled=false;
+  }).withSuccessHandler(data=>{
+    records=data.records; el('cards').replaceChildren();
+    for(const [key,label] of Object.entries(cards)){
+      const box=document.createElement('article'), n=document.createElement('strong');
+      n.textContent=data.totals[key];box.append(label,n);el('cards').append(box);
+    }
+    el('time').textContent='آخر قراءة بتوقيت الجدول: '+data.updated;draw();el('msg').textContent='';el('refresh').disabled=false;
+  }).getAdminDashboard();
+}
+el('query').oninput=el('filter').onchange=draw;el('refresh').onclick=refresh;refresh();
+</script></body></html>

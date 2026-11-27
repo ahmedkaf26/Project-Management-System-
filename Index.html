@@ -1,0 +1,108 @@
+<!doctype html>
+<html dir="rtl" lang="ar"><head><base target="_top"><meta charset="utf-8">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f4f6f5;color:#183530;font:17px/1.65 Arial,sans-serif}
+main{max-width:640px;margin:5vh auto;padding:clamp(20px,5vw,40px);background:white;border:1px solid #dbe4df;border-top:5px solid #176556;border-radius:14px}
+h1{font-size:1.65rem;margin:0 0 10px}h2{font-size:1.14rem}p{margin:8px 0 16px}
+label{display:block;margin:12px 0 4px;font-weight:bold}input,select{width:100%;padding:10px;border:1px solid #849b93;border-radius:6px;font:inherit}
+button{font:inherit;cursor:pointer;border:1px solid #176556;background:#176556;color:white;padding:9px 16px;border-radius:6px;margin:14px 0 0 6px}
+button.secondary{color:#175c4d;background:white}button:disabled{opacity:.6}#info{background:#eff7f3;padding:12px;white-space:pre-line}
+#msg{color:#884019}li{padding:3px}ol{padding-inline-start:28px}#code{font-family:monospace;letter-spacing:.12em}
+@media(max-width:660px){main{margin:12px}}
+@media print{button,#msg{display:none}body,main{background:white;margin:0;border:0}}
+</style></head><body><main>
+<h1>صفحة الطالب · تسجيل مشروع التخرج</h1>
+<form id="check"><p>يسجّل ممثل المجموعة من طالب واحد إلى خمسة طلاب باستخدام كود المشروع الذي تسلّمه من المشرف.</p>
+<label for="code">كود المشروع</label><input id="code" dir="ltr" required pattern="[A-Fa-f0-9]{16}" maxlength="16" autocomplete="off" spellcheck="false">
+<button>التحقق من الكود</button></form>
+<p id="info" hidden></p>
+<form id="group" hidden><h2>بيانات المشروع والمجموعة</h2>
+<label for="supervisor">اسم المشرف</label><select id="supervisor" required></select>
+<label for="projectId">رقم المشروع</label><input id="projectId" required maxlength="50">
+<label for="projectTitle">اسم المشروع</label><input id="projectTitle" required maxlength="250">
+<label for="count">عدد الطلاب في المشروع</label>
+<select id="count"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select><div id="fields"></div><button>مراجعة الأسماء</button><button class="secondary" type="button" id="change">تغيير الكود</button></form>
+<section id="summary" hidden><h2 id="heading" tabindex="-1">مراجعة التسجيل</h2><ol id="list"></ol>
+<div id="actions"><button id="confirm">اعتماد التسجيل</button><button class="secondary" id="edit">تعديل البيانات</button></div>
+<div id="receipt" hidden><button id="print">طباعة الإيصال</button><button class="secondary" id="restart">تسجيل مجموعة أخرى</button></div></section>
+<p id="msg" role="status" aria-live="polite"></p></main>
+<script>
+const el = id => document.getElementById(id);
+let code = '', names = [], details;
+for (let i=1; i<=5; i++) {
+  const label = document.createElement('label'), input = document.createElement('input');
+  input.id = 'student'+i; label.htmlFor = input.id; label.textContent = 'الاسم الكامل للطالب '+i;
+  input.required = true; input.minLength = 3; input.maxLength = 120;
+  const row = document.createElement('div');
+  row.append(label,input); el('fields').append(row);
+}
+function updateFields() {
+  const count = Number(el('count').value);
+  Array.from(el('fields').children).forEach((row,index) => {
+    row.hidden = index >= count;
+    row.querySelector('input').disabled = row.hidden;
+  });
+}
+el('count').onchange = updateFields;
+updateFields();
+function show(id) {
+  for (const step of ['check','group','summary']) el(step).hidden = step !== id;
+  el('info').hidden = id !== 'summary';
+  el('msg').textContent = '';
+}
+function busy(container, state) {
+  for (const field of el(container).querySelectorAll('button,input')) field.disabled = state;
+}
+function errorMessage(error) {
+  el('msg').textContent = (error.message || 'تعذر الاتصال. حاول مجدداً.').replace(/^Exception: |^Error: /,'');
+}
+el('check').onsubmit = event => {
+  event.preventDefault();
+  code = el('code').value.trim();
+  busy('check',true); el('msg').textContent = 'جارٍ التحقق…';
+  google.script.run.withFailureHandler(error => {busy('check',false); errorMessage(error);})
+    .withSuccessHandler(project => {
+      busy('check',false); show('group');
+      el('supervisor').replaceChildren(new Option('اختر المشرف',''));
+      for (const name of project.supervisors) el('supervisor').add(new Option(name,name));
+      el('projectId').value = project.id;
+      el('projectTitle').value = project.title;
+      el('supervisor').focus();
+    }).verifyCode(code);
+};
+el('group').onsubmit = event => {
+  event.preventDefault();
+  names = Array.from(el('fields').querySelectorAll('input:enabled'), input => input.value.normalize('NFKC').trim().replace(/\s+/g,' '));
+  if (new Set(names.map(n=>n.toLowerCase())).size !== names.length) {
+    el('msg').textContent = 'تكرر أحد الأسماء. راجع أسماء المجموعة قبل المتابعة.'; return;
+  }
+  details = {id:el('projectId').value.trim(),title:el('projectTitle').value.trim(),supervisor:el('supervisor').value};
+  if (!details.id || !details.title) {
+    el('msg').textContent = 'أدخل رقم المشروع واسمه.'; return;
+  }
+  el('info').textContent = 'المشروع '+details.id+' — '+details.title+'\nالمشرف: '+details.supervisor;
+  el('list').replaceChildren();
+  for (const name of names) {
+    const li = document.createElement('li'); li.textContent = name; el('list').append(li);
+  }
+  show('summary'); el('heading').focus();
+};
+el('edit').onclick = () => {show('group'); el('student1').focus();};
+function reset() {
+  code = ''; names = []; el('group').reset(); updateFields(); el('check').reset();
+  el('list').replaceChildren(); el('info').textContent = '';
+  el('receipt').hidden = true; el('actions').hidden = false; busy('actions',false);
+  el('heading').textContent = 'مراجعة التسجيل'; show('check'); el('code').focus();
+}
+el('change').onclick = el('restart').onclick = reset;
+el('print').onclick = () => window.print();
+el('confirm').onclick = () => {
+  busy('actions',true); el('msg').textContent = 'جارٍ اعتماد التسجيل…';
+  google.script.run.withFailureHandler(error => {busy('actions',false); errorMessage(error);})
+    .withSuccessHandler(() => {
+      code = ''; el('check').reset(); el('group').reset(); el('actions').hidden = true;
+      el('receipt').hidden = false; el('heading').textContent = 'إيصال تسجيل المجموعة';
+      el('msg').textContent = 'تم اعتماد تسجيل المجموعة بنجاح.'; el('heading').focus();
+    }).registerGroup(code,names,details);
+};
+</script></body></html>
