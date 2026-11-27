@@ -6,16 +6,20 @@ header{justify-content:space-between}button,input,select{font:inherit;padding:7p
 article,.wrap{background:white;border:1px solid #d3dfda;border-radius:8px}article{padding:12px}strong{display:block;font-size:1.7rem}
 .wrap{overflow:auto;margin-top:12px}table{border-collapse:collapse;width:100%;font-size:.94rem}td,th{text-align:right;vertical-align:top;padding:8px 10px;border-bottom:1px solid #dae4df}
 th{background:#e3eee9;white-space:nowrap}#msg{color:#743512}#time{color:#45665b}
+header{padding:18px 22px;background:#164f45;color:white;border-radius:12px}header button{background:white;color:#164f45}h2{font-size:1.2rem;margin:18px 0 6px}
+details{background:white;border:1px solid #d3dfda;border-radius:8px;padding:12px}summary{cursor:pointer;font-weight:bold}tbody tr:nth-child(even){background:#f7faf9}
+article{border-top:3px solid #408575}#time{font-size:.9rem;margin:8px}#msg:empty{display:none}
 </style></head><body><main><header><h1>لوحة مسؤول مشاريع التخرج</h1><button id="refresh">تحديث البيانات</button></header>
 <div id="time"></div><p role="status" id="msg"></p><section id="cards" aria-label="مؤشرات التسجيل"></section>
 <p>تُحسب المشاريع بأرقامها الفريدة. يعرض بند «صفوف للمراجعة» السجلات المتعارضة أو الناقصة، وتُستبعد هذه الصفوف من أعداد التسجيل المؤكد والمشاريع المتاحة.</p>
-<div class="tools"><label>بحث <input type="search" id="query" placeholder="مشروع أو مشرف أو طالب"></label>
+<details><summary>توزيع التسجيلات المؤكدة حسب المشرف</summary><div class="wrap"><table><thead><tr><th>المشرف</th><th>المشاريع المسجلة</th><th>الطلاب</th></tr></thead><tbody id="supervisors"></tbody></table></div></details>
+<h2>سجل المشاريع</h2><div class="tools"><label>بحث <input type="search" id="query" placeholder="مشروع أو مشرف أو طالب"></label>
 <label>حالة المشروع <select id="filter"><option value="">الكل</option><option value="registered">مسجل</option><option value="available">متاح</option><option value="pending">بانتظار الكود</option><option value="issues">للمراجعة</option></select></label></div>
 <div class="wrap"><table><thead><tr><th>صف الجدول</th><th>رقم المشروع</th><th>العنوان</th><th>المشرف</th><th>الحالة</th><th>الطلاب</th><th>تاريخ التسجيل</th><th>سبب المراجعة</th></tr></thead><tbody id="rows"></tbody></table></div></main>
 <script>
 const el=id=>document.getElementById(id);
 const labels={registered:'مسجل',available:'متاح',pending:'بانتظار الكود',issues:'للمراجعة'};
-const cards={projects:'أرقام المشاريع الفريدة',registered:'مشاريع مسجلة مؤكدة',students:'طلاب في تسجيلات مؤكدة',available:'متاحة للتقديم',pending:'بانتظار الكود',issues:'صفوف للمراجعة'};
+const cards={supervisors:'مشرفون لديهم تسجيل مؤكد',projects:'أرقام المشاريع الفريدة',registered:'مشاريع مسجلة مؤكدة',students:'طلاب في تسجيلات مؤكدة',available:'متاحة للتقديم',pending:'بانتظار الكود',issues:'صفوف للمراجعة'};
 let records=[];
 function draw(){
   const q=el('query').value.trim().toLowerCase(), state=el('filter').value;
@@ -27,12 +31,26 @@ function draw(){
   }
   if(!filtered.length){const c=body.insertRow().insertCell();c.colSpan=8;c.textContent=records.length?'لا توجد نتائج مطابقة.':'لا توجد سجلات مشاريع.';}
 }
+function drawSupervisors(){
+  const groups=new Map();
+  for(const r of records.filter(r=>r.state==='registered')){
+    const key=r.supervisor.normalize('NFKC').trim().replace(/\s+/g,' ').toLowerCase();
+    const group=groups.get(key)||{name:r.supervisor,projects:0,students:0};
+    group.projects++;group.students+=r.names.length;groups.set(key,group);
+  }
+  const body=el('supervisors');body.replaceChildren();
+  for(const g of [...groups.values()].sort((a,b)=>b.students-a.students||a.name.localeCompare(b.name,'ar'))){
+    const tr=body.insertRow();for(const v of [g.name,g.projects,g.students])tr.insertCell().textContent=v;
+  }
+  if(!groups.size){const c=body.insertRow().insertCell();c.colSpan=3;c.textContent='لا توجد تسجيلات مؤكدة';}
+}
 function refresh(){
+  if(el('refresh').disabled)return;
   el('refresh').disabled=true; el('msg').textContent='جارٍ قراءة سجلات المشاريع…';
   google.script.run.withFailureHandler(()=>{
     el('msg').textContent='تعذر تحديث البيانات. تحقق من حساب المسؤول ثم أعد المحاولة.';el('refresh').disabled=false;
   }).withSuccessHandler(data=>{
-    records=data.records; el('cards').replaceChildren();
+    records=data.records;drawSupervisors(); el('cards').replaceChildren();
     for(const [key,label] of Object.entries(cards)){
       const box=document.createElement('article'), n=document.createElement('strong');
       n.textContent=data.totals[key];box.append(label,n);el('cards').append(box);
@@ -40,5 +58,5 @@ function refresh(){
     el('time').textContent='آخر قراءة بتوقيت الجدول: '+data.updated;draw();el('msg').textContent='';el('refresh').disabled=false;
   }).getAdminDashboard();
 }
-el('query').oninput=el('filter').onchange=draw;el('refresh').onclick=refresh;refresh();
+el('query').oninput=el('filter').onchange=draw;el('refresh').onclick=refresh;refresh();setInterval(()=>{if(!document.hidden)refresh()},60000);
 </script></body></html>

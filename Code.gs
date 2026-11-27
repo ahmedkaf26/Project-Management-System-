@@ -15,12 +15,21 @@ function setup_() {
     p.getRange('A1:K1').setBackground('#155e75').setFontColor('#ffffff').setFontWeight('bold');
     p.setColumnWidths(1,11,170); p.setColumnWidth(2,320); p.getRange('K2:K').setNumberFormat('yyyy-mm-dd hh:mm');
   }
+  const extra = ['القسم', ...Array.from({length:5}, (_,i) => 'الدراسة والشعبة '+(i+1))];
+  if (p.getMaxColumns()<17) p.insertColumnsAfter(p.getMaxColumns(),17-p.getMaxColumns());
+  const area=p.getRange(1,12,Math.max(p.getLastRow(),1),6);
+  const headings=p.getRange(1,12,1,6);
+  if (!headings.getValues()[0].every((v,i)=>v===extra[i])) {
+    if (!area.isBlank()) throw Error('تحتاج الترقية إلى الأعمدة L:Q. انقل محتواها إلى أعمدة أخرى ثم أعد التهيئة.');
+    headings.setValues([extra]);
+  }
+  p.getRange('L2:Q').setNumberFormat('@');
   const d = ss.getSheetByName('Dashboard') || ss.insertSheet('Dashboard');
   const props = PropertiesService.getScriptProperties();
   const email = Session.getActiveUser().getEmail();
   if (!props.getProperty('ADMIN_EMAIL') && email) props.setProperty('ADMIN_EMAIL',norm_(email));
   d.setRightToLeft(true);
-  d.getRange('A1:B5').clearContent();
+  d.getRange('A1:B8').clearContent();
   d.getRange('A1').setFormula('=PROJECTSUMMARY(Projects!A2:K)');
   d.getRange('A1:B1').setBackground('#155e75').setFontColor('#ffffff').setFontWeight('bold');
   d.setColumnWidths(1,2,190);
@@ -94,7 +103,7 @@ function doGet(e) {
 }
 function analyzeProjects_(rows) {
   const records = [];
-  const ids = new Map(), codes = new Map(), students = new Map();
+  const titles = new Map(), ids = new Map(), codes = new Map(), students = new Map();
   function count(map,value) {
     if (value) map.set(value,(map.get(value)||0)+1);
   }
@@ -103,7 +112,7 @@ function analyzeProjects_(rows) {
     const [id,title,supervisor,code,status] = row.slice(0,5).map(v => String(v ?? '').trim());
     const rawStatus = String(row[4] ?? '');
     const names = row.slice(5,10).map(v => String(v ?? '').trim()).filter(Boolean);
-    count(ids,norm_(id)); count(codes,norm_(code));
+    count(titles,norm_(title)); count(ids,norm_(id)); count(codes,norm_(code));
     names.forEach(name => count(students,norm_(name)));
     records.push({row:index+2,id,title,supervisor,code,status,rawStatus,names,date:row[10],hasGroupData:row.slice(5).some(Boolean)});
   });
@@ -112,6 +121,7 @@ function analyzeProjects_(rows) {
     const notes = [];
     if (r.rawStatus !== r.status) notes.push('مسافات إضافية في حقل الحالة');
     if (!r.supervisor || (r.status === 'مسجل' && (!r.id || !r.title))) notes.push('بيانات المشروع ناقصة');
+    if (titles.get(norm_(r.title))>1) notes.push('عنوان المشروع مكرر');
     if (ids.get(norm_(r.id))>1) notes.push('رقم المشروع مكرر');
     if (codes.get(norm_(r.code))>1) notes.push('الكود مكرر');
     if (r.code && !/^[0-9a-f]{16}$/i.test(r.code)) notes.push('صيغة الكود غير صحيحة');
@@ -128,12 +138,13 @@ function analyzeProjects_(rows) {
     if (r.state==='registered') totals.students += r.names.length;
     delete r.code; delete r.rawStatus; delete r.hasGroupData;
   });
+  totals.supervisors = new Set(records.filter(r=>r.state==='registered').map(r=>norm_(r.supervisor))).size;
   return {totals,records};
 }
 function PROJECTSUMMARY(rows) {
   const t = analyzeProjects_(rows).totals;
   return [['المؤشر','القيمة'],['أرقام المشاريع الفريدة',t.projects],['المشاريع المسجلة المؤكدة',t.registered],
-    ['الطلاب في التسجيلات المؤكدة',t.students],['المشاريع المتاحة للتقديم',t.available]];
+    ['الطلاب في التسجيلات المؤكدة',t.students],['المشاريع المتاحة للتقديم',t.available],['صفوف بانتظار الكود',t.pending],['صفوف للمراجعة',t.issues],['مشرفون لديهم تسجيل مؤكد',t.supervisors]];
 }
 function getAdminDashboard() {
   if (!adminAllowed_()) throw Error('يتطلب عرض البيانات حساب المسؤول.');
@@ -172,6 +183,11 @@ function registerGroup(code,names,project) {
   if(!Array.isArray(names)||names.length<1||names.length>5||Array.from(names).some(n=>typeof n!=='string'))throw Error('أدخل أسماء مجموعة من طالب واحد إلى خمسة طلاب');
   names=names.map(n=>n.normalize('NFKC').trim().replace(/\s+/g,' '));
   if(names.some(n=>n.length<3||n.length>120||!/^[\p{L}\p{M} .’'-]+$/u.test(n)||! /\p{L}/u.test(n)))throw Error('تحقق من الأسماء الكاملة');
+  const department = project.department, sections = project.sections;
+  const departments = ['حاسبات','ذكاء','أمن سبراني'];
+  const allowedSections = new Set(['صباحي','مسائي'].flatMap(study => ['a','b','c','d'].map(section => study+' / '+section)));
+  if (!departments.includes(department) || !Array.isArray(sections) || sections.length!==names.length || !Array.from(sections).every(value => allowedSections.has(value)))
+    throw Error('اختر القسم والدراسة والشعبة من القوائم المتاحة');
   const keys=names.map(norm_); if(new Set(keys).size!==keys.length)throw Error('الأسماء مكررة داخل المجموعة');
   const lock=LockService.getScriptLock(); lock.waitLock(15000);
   try{const s=db_(), rows=rows_(s), x=locate_(rows,code);
@@ -180,7 +196,8 @@ function registerGroup(code,names,project) {
     if (rows.some((r,i) => i !== x.i && norm_(r[1]) === norm_(title))) throw Error('عنوان المشروع مستخدم مسبقاً');
     const used=new Set(rows.flatMap(r=>r.slice(5,10).filter(Boolean).map(norm_)));
     if(keys.some(k=>used.has(k)))throw Error('أحد الأسماء مسجل مسبقاً؛ راجع المسؤول إذا كان تشابهاً في الأسماء');
-    s.getRange(x.i+2,1,1,11).setValues([[id,title,x.r[2],x.r[3],'مسجل',...names,...Array(5-names.length).fill(''),new Date()]]); SpreadsheetApp.flush();
-    return {id};
+    if(s.getMaxColumns()<17 || s.getRange(1,12).getValue()!=='القسم') throw Error('يجب على المسؤول تهيئة النظام بعد الترقية');
+    s.getRange(x.i+2,1,1,17).setValues([[id,title,x.r[2],x.r[3],'مسجل',...names,...Array(5-names.length).fill(''),new Date(),department.trim(),...sections.map(s=>s.trim()),...Array(5-names.length).fill('')]]); SpreadsheetApp.flush();
+    return {id,title,supervisor:String(x.r[2]),department:department.trim(),names,sections:sections.map(s=>s.trim())};
   }finally{lock.releaseLock();}
 }

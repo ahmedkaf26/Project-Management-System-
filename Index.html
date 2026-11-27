@@ -10,6 +10,14 @@ button.secondary{color:#175c4d;background:white}button:disabled{opacity:.6}#info
 #msg{color:#884019}li{padding:3px}ol{padding-inline-start:28px}#code{font-family:monospace;letter-spacing:.12em}
 @media(max-width:660px){main{margin:12px}}
 @media print{button,#msg{display:none}body,main{background:white;margin:0;border:0}}
+#paper{background:white;color:black;margin:1rem auto;padding:20mm 21.87mm;max-width:210mm;font:bold 14pt/1.25 Arial,sans-serif;overflow-wrap:anywhere}
+#paper p{text-align:left;margin:0 0 12pt}#paper p:first-child{margin-bottom:6pt}#paper h2{text-align:center;font-size:16pt;margin:0 0 18pt}
+#paper table{margin-top:18pt;border-collapse:collapse;width:100%;table-layout:fixed;font-size:13pt}
+#paper td,#paper th{border:.75pt solid black;padding:5pt 6pt;text-align:center}#paper td{height:35pt;font-weight:normal}
+#paper footer{display:flex;justify-content:space-between;margin-top:64pt}
+@media screen and (max-width:650px){#paper{padding:20px}#paper table{font-size:11pt}}
+@page{size:A4 portrait;margin:20mm 21.87mm}
+@media print{main{display:none}#paper{padding:0;margin:0;max-width:none}#paper tr,#paper footer{break-inside:avoid}}
 </style></head><body><main>
 <h1>صفحة الطالب · تسجيل مشروع التخرج</h1>
 <form id="check"><p>يسجّل ممثل المجموعة من طالب واحد إلى خمسة طلاب باستخدام كود المشروع الذي تسلّمه من المشرف.</p>
@@ -17,6 +25,7 @@ button.secondary{color:#175c4d;background:white}button:disabled{opacity:.6}#info
 <button>التحقق من الكود</button></form>
 <p id="info" hidden></p>
 <form id="group" hidden><h2>بيانات المشروع والمجموعة</h2>
+<label for="department">القسم</label><select id="department" required><option value="">اختر القسم</option><option>حاسبات</option><option>ذكاء</option><option>أمن سبراني</option></select>
 <label for="supervisor">اسم المشرف</label><select id="supervisor" required></select>
 <label for="projectId">رقم المشروع</label><input id="projectId" required maxlength="50">
 <label for="projectTitle">اسم المشروع</label><input id="projectTitle" required maxlength="250">
@@ -25,7 +34,11 @@ button.secondary{color:#175c4d;background:white}button:disabled{opacity:.6}#info
 <section id="summary" hidden><h2 id="heading" tabindex="-1">مراجعة التسجيل</h2><ol id="list"></ol>
 <div id="actions"><button id="confirm">اعتماد التسجيل</button><button class="secondary" id="edit">تعديل البيانات</button></div>
 <div id="receipt" hidden><button id="print">طباعة الإيصال</button><button class="secondary" id="restart">تسجيل مجموعة أخرى</button></div></section>
-<p id="msg" role="status" aria-live="polite"></p></main>
+<p id="msg" role="status" aria-live="polite"></p></main><section id="paper" hidden aria-label="استمارة اختيار مشروع التخرج">
+<p>الكلية التقنية الهندسية</p><p>قسم: <bdi id="rDept"></bdi></p>
+<h2>استمارة اختيار مشروع التخرج</h2><p>اسم الاستاذ المشرف: <bdi id="rSup"></bdi></p><p>اسم المشروع: <bdi id="rTitle"></bdi></p><p>رقم المشروع: <bdi id="rId"></bdi></p>
+<table><colgroup><col style="width:8.5%"><col style="width:57.6%"><col></colgroup><thead><tr><th>ت</th><th>اسم الطالب</th><th>الدراسة والشعبة</th></tr></thead><tbody id="receiptRows"></tbody></table>
+<footer><span>توقيع الاستاذ المشرف</span><span>رئيس القسم</span></footer></section>
 <script>
 const el = id => document.getElementById(id);
 let code = '', names = [], details;
@@ -34,13 +47,22 @@ for (let i=1; i<=5; i++) {
   input.id = 'student'+i; label.htmlFor = input.id; label.textContent = 'الاسم الكامل للطالب '+i;
   input.required = true; input.minLength = 3; input.maxLength = 120;
   const row = document.createElement('div');
-  row.append(label,input); el('fields').append(row);
+  row.append(label,input);
+  for (const [key,caption,values] of [['study','الدراسة',['صباحي','مسائي']],['section','الشعبة',['a','b','c','d']]]) {
+    const field=document.createElement('select'), captionLabel=document.createElement('label');
+    field.id=key+i; field.required=true;
+    captionLabel.htmlFor=field.id; captionLabel.textContent=caption+' للطالب '+i;
+    field.add(new Option('اختر '+caption,''));
+    for(const value of values) field.add(new Option(value,value));
+    row.append(captionLabel,field);
+  }
+  el('fields').append(row);
 }
 function updateFields() {
   const count = Number(el('count').value);
   Array.from(el('fields').children).forEach((row,index) => {
     row.hidden = index >= count;
-    row.querySelector('input').disabled = row.hidden;
+    row.querySelectorAll('input,select').forEach(input=>input.disabled=row.hidden);
   });
 }
 el('count').onchange = updateFields;
@@ -72,24 +94,33 @@ el('check').onsubmit = event => {
 };
 el('group').onsubmit = event => {
   event.preventDefault();
-  names = Array.from(el('fields').querySelectorAll('input:enabled'), input => input.value.normalize('NFKC').trim().replace(/\s+/g,' '));
+  names = Array.from(el('fields').querySelectorAll('input[id^=student]:enabled'), input => input.value.normalize('NFKC').trim().replace(/\s+/g,' '));
   if (new Set(names.map(n=>n.toLowerCase())).size !== names.length) {
     el('msg').textContent = 'تكرر أحد الأسماء. راجع أسماء المجموعة قبل المتابعة.'; return;
   }
-  details = {id:el('projectId').value.trim(),title:el('projectTitle').value.trim(),supervisor:el('supervisor').value};
+  details = {department:el('department').value.trim(),sections:names.map((_,i)=>el('study'+(i+1)).value+' / '+el('section'+(i+1)).value),id:el('projectId').value.trim(),title:el('projectTitle').value.trim(),supervisor:el('supervisor').value};
   if (!details.id || !details.title) {
     el('msg').textContent = 'أدخل رقم المشروع واسمه.'; return;
   }
-  el('info').textContent = 'المشروع '+details.id+' — '+details.title+'\nالمشرف: '+details.supervisor;
+  el('info').textContent = 'القسم: '+details.department+'\nالمشروع '+details.id+' — '+details.title+'\nالمشرف: '+details.supervisor;
   el('list').replaceChildren();
-  for (const name of names) {
-    const li = document.createElement('li'); li.textContent = name; el('list').append(li);
+  for (const [i,name] of names.entries()) {
+    const li = document.createElement('li'); li.textContent = name+' — '+details.sections[i]; el('list').append(li);
   }
   show('summary'); el('heading').focus();
 };
 el('edit').onclick = () => {show('group'); el('student1').focus();};
+function renderReceipt(saved) {
+  for (const [key,id] of Object.entries({department:'rDept',supervisor:'rSup',title:'rTitle',id:'rId'})) el(id).textContent=saved[key];
+  const body=el('receiptRows'); body.replaceChildren();
+  for(let i=0;i<5;i++){
+    const row=body.insertRow();
+    for(const v of [saved.names[i]?String(i+1):'',saved.names[i]||'',saved.sections[i]||'']) row.insertCell().textContent=v;
+  }
+  el('paper').hidden=false;
+}
 function reset() {
-  code = ''; names = []; el('group').reset(); updateFields(); el('check').reset();
+  el('paper').hidden=true; code = ''; names = []; el('group').reset(); updateFields(); el('check').reset();
   el('list').replaceChildren(); el('info').textContent = '';
   el('receipt').hidden = true; el('actions').hidden = false; busy('actions',false);
   el('heading').textContent = 'مراجعة التسجيل'; show('check'); el('code').focus();
@@ -99,7 +130,8 @@ el('print').onclick = () => window.print();
 el('confirm').onclick = () => {
   busy('actions',true); el('msg').textContent = 'جارٍ اعتماد التسجيل…';
   google.script.run.withFailureHandler(error => {busy('actions',false); errorMessage(error);})
-    .withSuccessHandler(() => {
+    .withSuccessHandler(saved => {
+      renderReceipt(saved);
       code = ''; el('check').reset(); el('group').reset(); el('actions').hidden = true;
       el('receipt').hidden = false; el('heading').textContent = 'إيصال تسجيل المجموعة';
       el('msg').textContent = 'تم اعتماد تسجيل المجموعة بنجاح.'; el('heading').focus();
